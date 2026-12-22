@@ -1,0 +1,72 @@
+services:
+  mongo:
+    image: mongo:8.0
+    container_name: eyerov-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-eyerov_admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-eyerov_local_pass}
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME:-eyerov_equipment_tracker}
+    volumes:
+      - eyerov_mongo_data:/data/db
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: eyerov-backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      MONGO_URI: mongodb://${MONGO_ROOT_USERNAME:-eyerov_admin}:${MONGO_ROOT_PASSWORD:-eyerov_local_pass}@mongo:27017/${MONGO_DB_NAME:-eyerov_equipment_tracker}?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:-change-this-jwt-secret-before-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000,http://localhost:5173}
+      SEED_USER_NAME: ${SEED_USER_NAME:-EyeROV Operator}
+      SEED_USER_EMAIL: ${SEED_USER_EMAIL:-operator@eyerov.com}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-ChangeMe123!}
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5000/api/v1/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api/v1
+        VITE_SOCKET_URL: ""
+    container_name: eyerov-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  eyerov_mongo_data:
+    driver: local
